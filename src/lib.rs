@@ -255,7 +255,11 @@ async fn do_resolve_audio_file(
         .request(track_id, file_id)
         .await
         .map_err(|e| Error::from_reason(format!("audio key unavailable: {e:?}")))?;
-    let key_hex = key.0.iter().map(|b| format!("{:02x}", b)).collect::<String>();
+    let key_hex = key
+        .0
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<String>();
 
     Ok(ResolveAudioFileResult {
         cdn_url,
@@ -2247,6 +2251,7 @@ fn start_connect_device_inner(
                 let mut last_duration_ms: Option<u32> = None;
                 let mut saw_playing = false;
                 let mut first_event_logged = false;
+                let mut cached_audio_item: Option<(String, String, u32, Option<String>)> = None;
                 let mut event_count: u32 = 0;
                 while let Some(ev) = ev_rx.recv().await {
                     let event_name = match &ev {
@@ -2506,69 +2511,92 @@ fn start_connect_device_inner(
                     };
 
                     // Best-effort metadata enrichment.
-                    if payload.title.is_none()
-                        || payload.duration_ms.is_none()
-                        || payload.uri.is_none()
-                    {
-                        let uri = payload.uri.clone().or_else(|| {
-                            payload
-                                .track_id
-                                .clone()
-                                .map(|tid| format!("spotify:track:{tid}"))
-                        });
-                        if let Some(uri) = uri {
-                            if let Ok(spotify_uri) = SpotifyUri::from_uri(&uri) {
-                                if let Ok(item) =
-                                    AudioItem::get_file(&session_for_events, spotify_uri).await
-                                {
-                                    payload.cover_url = item
-                                        .covers
-                                        .iter()
-                                        .min_by_key(|cover| (i64::from(cover.width) - 300).abs())
-                                        .map(|cover| cover.url.clone());
 
-                                    payload.title = Some(item.name);
-                                    payload.duration_ms = Some(item.duration_ms);
-                                    payload.uri = Some(item.uri);
+                    let is_position_event = matches!(
+                        payload.r#type.as_str(), "position_changed" | "position_correction"
+                    );
+
+                    let uri = payload.uri.clone().or_else(|| {
+                        payload
+                        .track_id
+                        .as_ref()
+                        .map(|tid| format!("spotify:track:{tid}"))
+                    });
+
+                    let is_track_event = matches!(
+                        payload.r#type.as_str(), "loading" | "playing" | "paused"
+                    );
+
+
+                    if is_track_event {
+                        if let Some(ref uri) = uri {
+                            if cached_audio_item
+                                .as_ref()
+                                .is_some_and(|(cached_uri, _, _, _)| cached_uri != uri)
+                                {
+                                    cached_audio_item = None;
                                 }
-                            }
+
+                                if cached_audio_item.is_none() {
+                                    if let Ok(spotify_uri) = SpotifyUri::from_uri(uri) {
+                                        if let Ok(item) =
+                                            AudioItem::get_file(&session_for_events, spotify_uri).await
+                                            {
+                                                let cover_url = item
+                                                .covers
+                                                .iter()
+                                                .min_by_key(|cover| (i64::from(cover.width) - 300).abs())
+                                                .map(|cover| cover.url.clone());
+
+                                                cached_audio_item = Some((
+                                                    uri.clone(),
+                                                                            item.name,
+                                                                            item.duration_ms,
+                                                                            cover_url,
+                                                ));
+                                            }
+                                    }
+                                }
                         }
                     }
 
-                    // Enrich artist/album names if missing.
-                    if payload.artist.is_none() || payload.album.is_none() {
-                        let uri = payload.uri.clone().or_else(|| {
-                            payload
-                                .track_id
-                                .clone()
-                                .map(|tid| format!("spotify:track:{tid}"))
-                        });
-                        if let Some(uri) = uri {
-                            if let Ok(spotify_uri) = SpotifyUri::from_uri(&uri) {
-                                if let Ok(track_meta) =
-                                    Track::get(&session_for_events, &spotify_uri).await
-                                {
-                                    if payload.album.is_none() {
-                                        if let Ok(album_meta) =
-                                            Album::get(&session_for_events, &track_meta.album.id)
-                                                .await
-                                        {
-                                            payload.album = Some(album_meta.name);
+
+                    // Only attach cached data to an event for the matching URI.
+                    if let (Some(uri), Some((cached_uri, title, duration_ms, cover_url))) =
+                        (uri.as_ref(), cached_audio_item.as_ref())
+                        {
+                            if uri == cached_uri {
+                                payload.title = Some(title.clone());
+                                payload.duration_ms = Some(*duration_ms);
+                                payload.cover_url = cover_url.clone();
+                            }
+                        }
+
+                        // Keep the existing artist/album enrichment, but skip position events.
+                        if !is_position_event && (payload.artist.is_none() || payload.album.is_none()) {
+                            if let Some(uri) = uri {
+                                if let Ok(spotify_uri) = SpotifyUri::from_uri(&uri) {
+                                    if let Ok(track_meta) = Track::get(&session_for_events, &spotify_uri).await {
+                                        if payload.album.is_none() {
+                                            if let Ok(album_meta) =
+                                                Album::get(&session_for_events, &track_meta.album.id).await
+                                                {
+                                                    payload.album = Some(album_meta.name);
+                                                }
                                         }
-                                    }
-                                    if payload.artist.is_none() {
-                                        if let Some(first_artist) = track_meta.artists.first() {
-                                            if let Ok(artist_meta) =
-                                                Artist::get(&session_for_events, &first_artist.id)
-                                                    .await
-                                            {
-                                                payload.artist = Some(artist_meta.name);
+
+                                        if payload.artist.is_none() {
+                                            if let Some(first_artist) = track_meta.artists.first() {
+                                                if let Ok(artist_meta) =
+                                                    Artist::get(&session_for_events, &first_artist.id).await
+                                                    {
+                                                        payload.artist = Some(artist_meta.name);
+                                                    }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
                     }
 
                     match payload.r#type.as_str() {
