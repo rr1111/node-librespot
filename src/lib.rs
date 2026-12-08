@@ -381,6 +381,7 @@ pub struct ConnectEvent {
     pub metric_name: Option<String>,
     pub metric_value_ms: Option<u32>,
     pub metric_message: Option<String>,
+    pub cover_url: Option<String>,
     /// Credentials JSON blob delivered via mDNS discovery when a new Spotify user connects.
     pub credentials_json: Option<String>,
 }
@@ -797,6 +798,7 @@ impl Sink for ChannelSink {
                         metric_name: Some("first_pcm_ms".into()),
                         metric_value_ms: Some(elapsed_ms_u32),
                         metric_message: None,
+                        cover_url: None,
                         credentials_json: None,
                     };
                     let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1086,6 +1088,7 @@ impl LibrespotSession {
                                 metric_name: Some("decode_error".into()),
                                 metric_value_ms: None,
                                 metric_message: Some(event.message.clone()),
+                                cover_url: None,
                                 credentials_json: None,
                             };
                             let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1119,6 +1122,7 @@ impl LibrespotSession {
                         metric_name: None,
                         metric_value_ms: None,
                         metric_message: None,
+                        cover_url: None,
                         credentials_json: None,
                     };
                     let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1178,6 +1182,7 @@ impl LibrespotSession {
               metric_name: None,
               metric_value_ms: None,
               metric_message: None,
+              cover_url: None,
               credentials_json: None,
             };
             let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1232,6 +1237,7 @@ impl LibrespotSession {
               metric_name: Some("buffer_stall_ms".into()),
               metric_value_ms: Some(stall_ms_u32),
               metric_message: Some("pcm stalled".into()),
+              cover_url: None,
               credentials_json: None,
             };
               let _ = tsfn_ev.call(metric_payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1253,6 +1259,7 @@ impl LibrespotSession {
               metric_name: None,
               metric_value_ms: None,
               metric_message: None,
+              cover_url: None,
               credentials_json: None,
             };
             let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1347,6 +1354,7 @@ impl LibrespotSession {
                     metric_name: None,
                     metric_value_ms: None,
                     metric_message: None,
+                    cover_url: None,
                     credentials_json: None,
                   };
                   let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1372,6 +1380,7 @@ impl LibrespotSession {
                   metric_name: None,
                   metric_value_ms: None,
                   metric_message: None,
+                  cover_url: None,
                   credentials_json: None,
                 },
                 PlayerEvent::Paused { track_id, position_ms, .. } => ConnectEvent {
@@ -1391,6 +1400,7 @@ impl LibrespotSession {
                   metric_name: None,
                   metric_value_ms: None,
                   metric_message: None,
+                  cover_url: None,
                   credentials_json: None,
                 },
                 PlayerEvent::Loading { track_id, position_ms, .. } => ConnectEvent {
@@ -1410,6 +1420,7 @@ impl LibrespotSession {
                   metric_name: None,
                   metric_value_ms: None,
                   metric_message: None,
+                  cover_url: None,
                   credentials_json: None,
                 },
                 PlayerEvent::Stopped { track_id, .. } => ConnectEvent {
@@ -1429,6 +1440,7 @@ impl LibrespotSession {
                   metric_name: None,
                   metric_value_ms: None,
                   metric_message: None,
+                  cover_url: None,
                   credentials_json: None,
                 },
                 PlayerEvent::EndOfTrack { track_id, .. } => {
@@ -1452,6 +1464,7 @@ impl LibrespotSession {
                         metric_name: None,
                         metric_value_ms: None,
                         metric_message: None,
+                        cover_url: None,
                         credentials_json: None,
                       };
                       let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -1475,6 +1488,7 @@ impl LibrespotSession {
                     metric_name: None,
                     metric_value_ms: None,
                     metric_message: None,
+                    cover_url: None,
                     credentials_json: None,
                   }
                 }
@@ -1495,6 +1509,7 @@ impl LibrespotSession {
                   metric_name: None,
                   metric_value_ms: None,
                   metric_message: None,
+                  cover_url: None,
                   credentials_json: None,
                 },
                 PlayerEvent::VolumeChanged { volume } => ConnectEvent {
@@ -1514,6 +1529,7 @@ impl LibrespotSession {
                   metric_name: None,
                   metric_value_ms: None,
                   metric_message: None,
+                  cover_url: None,
                   credentials_json: None,
                 },
                 PlayerEvent::PositionCorrection { track_id, position_ms, .. } => ConnectEvent {
@@ -1533,6 +1549,7 @@ impl LibrespotSession {
                   metric_name: None,
                   metric_value_ms: None,
                   metric_message: None,
+                  cover_url: None,
                   credentials_json: None,
                 },
                 _ => continue,
@@ -1987,6 +2004,9 @@ fn start_connect_device_inner(
                 if let Some(metric_message) = val.metric_message {
                     obj.set_named_property("metricMessage", env.create_string(&metric_message)?)?;
                 }
+                if let Some(cover_url) = val.cover_url {
+                    obj.set_named_property("coverUrl", env.create_string(&cover_url)?)?;
+                }
                 if let Some(creds_json) = val.credentials_json {
                     obj.set_named_property("credentialsJson", env.create_string(&creds_json)?)?;
                 }
@@ -2068,7 +2088,8 @@ fn start_connect_device_inner(
             emit_set_queue_events: false,
         };
 
-        let player_config = PlayerConfig::default();
+        let mut player_config = PlayerConfig::default();
+        player_config.position_update_interval = Some(std::time::Duration::from_millis(500));
         // The SoftMixer is still handed to the Spirc below so it tracks connect volume
         // state and keeps emitting VolumeChanged events (forwarded to the zone). But the
         // Player must NOT attenuate the PCM locally: volume is owned by the zone, which
@@ -2192,6 +2213,7 @@ fn start_connect_device_inner(
                             metric_name: Some("buffer_stall_ms".into()),
                             metric_value_ms: Some(stall_ms_u32),
                             metric_message: Some("pcm stalled".into()),
+                            cover_url: None,
                             credentials_json: None,
                         };
                         let _ = tsfn_health
@@ -2214,6 +2236,7 @@ fn start_connect_device_inner(
                         metric_name: None,
                         metric_value_ms: None,
                         metric_message: None,
+                        cover_url: None,
                         credentials_json: None,
                     };
                     let _ = tsfn_health.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -2295,6 +2318,7 @@ fn start_connect_device_inner(
                             metric_name: None,
                             metric_value_ms: None,
                             metric_message: None,
+                            cover_url: None,
                             credentials_json: None,
                         },
                         PlayerEvent::Paused {
@@ -2318,6 +2342,7 @@ fn start_connect_device_inner(
                             metric_name: None,
                             metric_value_ms: None,
                             metric_message: None,
+                            cover_url: None,
                             credentials_json: None,
                         },
                         PlayerEvent::Loading {
@@ -2341,6 +2366,7 @@ fn start_connect_device_inner(
                             metric_name: None,
                             metric_value_ms: None,
                             metric_message: None,
+                            cover_url: None,
                             credentials_json: None,
                         },
                         PlayerEvent::Stopped { track_id, .. } => ConnectEvent {
@@ -2360,6 +2386,7 @@ fn start_connect_device_inner(
                             metric_name: None,
                             metric_value_ms: None,
                             metric_message: None,
+                            cover_url: None,
                             credentials_json: None,
                         },
                         PlayerEvent::EndOfTrack { track_id, .. } => {
@@ -2383,6 +2410,7 @@ fn start_connect_device_inner(
                                 metric_name: None,
                                 metric_value_ms: None,
                                 metric_message: None,
+                                cover_url: None,
                                 credentials_json: None,
                             }
                         }
@@ -2403,6 +2431,7 @@ fn start_connect_device_inner(
                             metric_name: None,
                             metric_value_ms: None,
                             metric_message: None,
+                            cover_url: None,
                             credentials_json: None,
                         },
                         PlayerEvent::VolumeChanged { volume } => ConnectEvent {
@@ -2422,6 +2451,31 @@ fn start_connect_device_inner(
                             metric_name: None,
                             metric_value_ms: None,
                             metric_message: None,
+                            cover_url: None,
+                            credentials_json: None,
+                        },
+                        PlayerEvent::PositionChanged {
+                            track_id,
+                            position_ms,
+                            ..
+                        } => ConnectEvent {
+                            r#type: "position_changed".into(),
+                            device_id: Some(device_id_for_events.clone()),
+                            session_id: Some(session_id_for_events.clone()),
+                            track_id: Some(track_id.to_id()),
+                            uri: Some(track_id.to_uri()),
+                            title: None,
+                            artist: None,
+                            album: None,
+                            position_ms: Some(position_ms),
+                            duration_ms: None,
+                            volume: None,
+                            error_code: None,
+                            error_message: None,
+                            metric_name: None,
+                            metric_value_ms: None,
+                            metric_message: None,
+                            cover_url: None,
                             credentials_json: None,
                         },
                         PlayerEvent::PositionCorrection {
@@ -2445,6 +2499,7 @@ fn start_connect_device_inner(
                             metric_name: None,
                             metric_value_ms: None,
                             metric_message: None,
+                            cover_url: None,
                             credentials_json: None,
                         },
                         _ => continue,
@@ -2466,6 +2521,12 @@ fn start_connect_device_inner(
                                 if let Ok(item) =
                                     AudioItem::get_file(&session_for_events, spotify_uri).await
                                 {
+                                    payload.cover_url = item
+                                        .covers
+                                        .iter()
+                                        .min_by_key(|cover| (i64::from(cover.width) - 300).abs())
+                                        .map(|cover| cover.url.clone());
+
                                     payload.title = Some(item.name);
                                     payload.duration_ms = Some(item.duration_ms);
                                     payload.uri = Some(item.uri);
@@ -2579,6 +2640,7 @@ fn start_connect_device_inner(
                                 metric_name: Some("decode_error".into()),
                                 metric_value_ms: None,
                                 metric_message: Some(event.message.clone()),
+                                cover_url: None,
                                 credentials_json: None,
                             };
                             let _ = tsfn_ev.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
@@ -2610,6 +2672,7 @@ fn start_connect_device_inner(
                         metric_name: None,
                         metric_value_ms: None,
                         metric_message: None,
+                        cover_url: None,
                         credentials_json: None,
                     };
                     // [issue #252] Defer the emit by AUDIO_KEY_GRACE_MS and
@@ -2714,6 +2777,7 @@ fn start_connect_device_inner(
                                                 metric_name: None,
                                                 metric_value_ms: None,
                                                 metric_message: None,
+                                                cover_url: None,
                                             };
                                             let _ = tsfn.call(payload, ThreadsafeFunctionCallMode::NonBlocking);
                                         }

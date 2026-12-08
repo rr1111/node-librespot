@@ -72,6 +72,7 @@ export type LibrespotEventType =
   | 'unavailable'
   | 'volume'
   | 'position_correction'
+  | 'position_changed'
   | 'health'
   | 'error'
   | 'metric'
@@ -109,6 +110,7 @@ export interface ConnectEvent {
   metricName?: string;
   metricValueMs?: number;
   metricMessage?: string;
+  coverUrl?: string;
   credentialsJson?: string;
 }
 
